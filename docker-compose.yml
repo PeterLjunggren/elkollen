@@ -1,0 +1,13 @@
+services:
+  elkollen:
+    build: .
+    container_name: elkollen
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8080:8080"
+    volumes:
+      - elkollen-data:/data
+
+volumes:
+  elkollen-data:

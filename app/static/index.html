@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elkollen – Tibber</title>
+<script src="static/chart.umd.js"></script>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f6f4; --surface: #ffffff; --line: #e6e6e3;
+    --text: #191919; --text-2: #666666;
+    --cost: #ec4647;      /* kategori 8: köpt / kostnad */
+    --sun: #f2a600;       /* kategori 4: solproduktion / besparing */
+    --rev: #00b894;       /* kategori 3: sålt / intäkt */
+    --price: #257de0;     /* kategori 1: pris / effekt */
+    --good: #006c10; --bad: #b8361f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #111111; --surface: #191919; --line: #2c2c2c;
+      --text: #efefef; --text-2: #9c9c9c;
+      --cost: #eb6263; --rev: #00a888; --price: #338ced; --sun: #d28e05;
+      --good: #3fcf55; --bad: #f07a6a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); margin: 26px 0 10px; }
+  .status { font-size: 13px; color: var(--text-2); display: flex; gap: 8px; align-items: center; }
+  .pill { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; background: var(--surface); color: var(--text); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-2); display: inline-block; margin-right: 6px; }
+  .dot.on { background: var(--rev); }
+  .grid { display: grid; gap: 12px; }
+  .now { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+  .periods { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .label { font-size: 13px; color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .big { font-size: 28px; font-weight: 650; letter-spacing: -0.02em; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .unit { font-size: 14px; font-weight: 500; color: var(--text-2); margin-left: 3px; }
+  .sub { font-size: 13px; color: var(--text-2); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .pos { color: var(--good); } .neg { color: var(--bad); }
+  .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 26px 0 12px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface); }
+  .seg button { border: 0; background: transparent; color: var(--text); padding: 7px 14px; font: inherit; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--text); color: var(--surface); }
+  .nav { display: inline-flex; align-items: center; gap: 6px; }
+  .nav button { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 8px; width: 34px; height: 34px; font-size: 16px; cursor: pointer; }
+  .nav button:disabled { opacity: .35; cursor: default; }
+  #periodLabel { min-width: 190px; text-align: center; font-weight: 600; }
+  .totals { margin-left: auto; font-size: 14px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .charts { grid-template-columns: 1fr 1fr; }
+  @media (max-width: 860px) { .charts { grid-template-columns: 1fr; } .totals { margin-left: 0; width: 100%; } }
+  .chart-card h3 { margin: 0 0 2px; font-size: 15px; }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--text-2); margin-bottom: 8px; }
+  .chart-box { position: relative; height: 260px; }
+  .wide { grid-column: 1 / -1; }
+  details { margin-top: 18px; }
+  summary { cursor: pointer; color: var(--text-2); font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .err { color: var(--bad); font-size: 13px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Elkollen</h1>
+    <div class="status"><span class="pill"><span id="modeDot" class="dot"></span><span id="mode">Ansluter…</span></span><span id="updated"></span></div>
+  </header>
+  <div id="err" class="err" hidden></div>
+
+  <h2>Just nu</h2>
+  <section class="grid now">
+    <div class="card"><div class="label"><span class="swatch" style="background:var(--cost)"></span>Köper från nätet</div>
+      <div class="big" id="nowImp">–</div><div class="sub" id="nowImpSub">&nbsp;</div></div>
+    <div class="card"><div class="label"><span class="swatch" style="background:var(--rev)"></span>Säljer till nätet</div>
+      <div class="big" id="nowExp">–</div><div class="sub" id="nowExpSub">&nbsp;</div></div>
+    <div class="card"><div class="label"><span class="swatch" style="background:var(--price)"></span>Elpris denna kvart</div>
+      <div class="big" id="nowPrice">–</div><div class="sub" id="nowPriceSub">&nbsp;</div></div>
+    <div class="card" id="solarCard" hidden><div class="label"><span class="swatch" style="background:var(--sun)"></span>Solceller</div>
+      <div class="big" id="nowPv">–</div><div class="sub" id="nowPvSub">&nbsp;</div></div>
+    <div class="card"><div class="label">Netto just nu</div>
+      <div class="big" id="nowNet">–</div><div class="sub" id="nowNetSub">i nuvarande takt</div></div>
+  </section>
+
+  <h2>Intjäning och kostnad</h2>
+  <section class="grid periods" id="periodCards"></section>
+
+  <div class="toolbar">
+    <div class="seg" role="group" aria-label="Period">
+      <button data-p="day" aria-pressed="true">Dag</button>
+      <button data-p="week" aria-pressed="false">Vecka</button>
+      <button data-p="month" aria-pressed="false">Månad</button>
+    </div>
+    <div class="nav">
+      <button id="prev" aria-label="Föregående">‹</button>
+      <span id="periodLabel"></span>
+      <button id="next" aria-label="Nästa">›</button>
+    </div>
+    <div class="totals" id="periodTotals"></div>
+  </div>
+
+  <section class="grid charts">
+    <div class="card chart-card"><h3>Kostnad och intäkt</h3>
+      <div class="legend"><span><span class="swatch" style="background:var(--rev)"></span> Intäkt såld el</span><span class="solar-only" hidden><span class="swatch" style="background:var(--sun)"></span> Besparing egen sol</span><span><span class="swatch" style="background:var(--cost)"></span> Kostnad köpt el (nedåt)</span></div>
+      <div class="chart-box"><canvas id="cMoney"></canvas></div></div>
+    <div class="card chart-card"><h3>Energi</h3>
+      <div class="legend"><span><span class="swatch" style="background:var(--rev)"></span> Sålt (kWh), uppåt</span><span><span class="swatch" style="background:var(--cost)"></span> Köpt (kWh), nedåt</span></div>
+      <div class="chart-box"><canvas id="cEnergy"></canvas></div></div>
+    <div class="card chart-card"><h3>Elpris</h3>
+      <div class="legend"><span>öre/kWh inkl. skatt och moms<span id="futNote"></span></span></div>
+      <div class="chart-box"><canvas id="cPrice"></canvas></div></div>
+    <div class="card chart-card"><h3 id="powerTitle">Effekt</h3>
+      <div class="legend"><span id="powerLegend">Medeleffekt köp (kW)</span></div>
+      <div class="chart-box"><canvas id="cPower"></canvas></div></div>
+    <div class="card chart-card wide solar-only" hidden><h3>Solproduktion</h3>
+      <div class="legend"><span><span class="swatch" style="background:var(--sun)"></span> Producerat (kWh)</span><span><span class="swatch" style="background:var(--rev)"></span> Varav sålt (kWh)</span></div>
+      <div class="chart-box"><canvas id="cSolar"></canvas></div></div>
+  </section>
+
+  <details><summary>Visa som tabell</summary><div id="table"></div></details>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const nf = (d) => new Intl.NumberFormat("sv-SE", { minimumFractionDigits: d, maximumFractionDigits: d });
+const kr = (v, d = 2) => v == null ? "–" : nf(d).format(v);
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const MODES = { live: ["Realtid via Pulse", true], meter: ["Mätardata (timvis)", true], demo: ["Demo-data", false], starting: ["Startar…", false] };
+const LEVELS = { VERY_CHEAP: "Mycket billigt", CHEAP: "Billigt", NORMAL: "Normalt", EXPENSIVE: "Dyrt", VERY_EXPENSIVE: "Mycket dyrt" };
+let period = "day", offset = 0, charts = {};
+
+function signed(v) {
+  if (v == null) return "–";
+  const s = v > 0.004 ? "+" : v < -0.004 ? "−" : "";
+  return `<span class="${v > 0.004 ? "pos" : v < -0.004 ? "neg" : ""}">${s}${kr(Math.abs(v))}</span>`;
+}
+
+async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r.json(); }
+
+async function loadNow() {
+  const n = await getJSON("api/now");
+  const [label, on] = MODES[n.mode] || [n.mode, false];
+  $("mode").textContent = label; $("modeDot").className = "dot" + (on ? " on" : "");
+  $("updated").textContent = "Uppdaterad " + new Date().toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+  $("err").hidden = !n.last_error; $("err").textContent = n.last_error ? "Senaste fel från Tibber: " + n.last_error : "";
+  if (n.power_kw != null) {
+    $("nowImp").innerHTML = `${kr(n.power_kw, 2)}<span class="unit">kW</span>`;
+    $("nowImpSub").textContent = `kostar ${kr(n.cost_per_h)} kr/h`;
+    $("nowExp").innerHTML = `${kr(n.prod_kw, 2)}<span class="unit">kW</span>`;
+    $("nowExpSub").textContent = `ger ${kr(n.revenue_per_h)} kr/h`;
+    $("nowNet").innerHTML = `${signed((n.revenue_per_h || 0) - (n.cost_per_h || 0))}<span class="unit">kr/h</span>`;
+  } else if (n.last_meter_hour) {
+    const m = n.last_meter_hour, t = new Date(m.t).toLocaleString("sv-SE", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+    $("nowImp").innerHTML = `${kr(m.import_kwh, 2)}<span class="unit">kWh</span>`; $("nowImpSub").textContent = `senaste mättimme (${t})`;
+    $("nowExp").innerHTML = `${kr(m.export_kwh || 0, 2)}<span class="unit">kWh</span>`; $("nowExpSub").textContent = "kräver Pulse för realtid";
+    $("nowNet").innerHTML = `${signed((m.revenue || 0) - (m.cost || 0))}<span class="unit">kr</span>`;
+  }
+  const so = n.solar;
+  $("solarCard").hidden = !so;
+  if (so) {
+    $("nowPv").innerHTML = `${kr(so.pv_kw, 2)}<span class="unit">kW</span>`;
+    const parts = [];
+    let selfKw = null;
+    if (so.load_kw != null && n.power_kw != null) selfKw = Math.max(so.load_kw - n.power_kw, 0);
+    else if (n.prod_kw != null) selfKw = Math.max((so.pv_kw || 0) - n.prod_kw, 0);
+    const save = selfKw != null && n.price != null ? selfKw * n.price : null;
+    if (save != null) parts.push(`sparar ${kr(save)} kr/h`);
+    if (so.load_kw != null) parts.push(`huset ${kr(so.load_kw, 1)} kW`);
+    if (so.battery_soc != null) parts.push(`batteri ${kr(so.battery_soc, 0)} %`);
+    $("nowPvSub").textContent = parts.join(" · ") || "\u00a0";
+    if (save != null && n.cost_per_h != null) {
+      $("nowNet").innerHTML = `${signed((n.revenue_per_h || 0) + save - n.cost_per_h)}<span class="unit">kr/h</span>`;
+      $("nowNetSub").textContent = "intäkt + besparing − kostnad";
+    }
+  }
+  if (n.solis_error) { $("err").hidden = false; $("err").textContent += (n.last_error ? " · " : "") + "SolisCloud: " + n.solis_error; }
+  if (n.price != null) {
+    $("nowPrice").innerHTML = `${kr(n.price * 100, 1)}<span class="unit">öre/kWh</span>`;
+    $("nowPriceSub").textContent = `${LEVELS[n.price_level] || ""} · spot ${kr(n.spot * 100, 1)} öre`;
+  }
+}
+
+async function loadSummary() {
+  const s = await getJSON("api/summary");
+  const names = { day: "Idag", week: "Denna vecka", month: "Denna månad" };
+  $("periodCards").innerHTML = Object.entries(names).map(([k, name]) => {
+    const t = s[k];
+    return `<div class="card"><div class="label">${name} · netto</div>
+      <div class="big">${signed(t.net)}<span class="unit">kr</span></div>
+      <div class="sub">Kostnad ${kr(t.cost)} kr · Intäkt ${kr(t.revenue)} kr</div>
+      <div class="sub">Köpt ${kr(t.import_kwh, 1)} kWh · Sålt ${kr(t.export_kwh, 1)} kWh${t.avg_price ? ` · snitt ${kr(t.avg_price * 100, 0)} öre` : ""}</div>${
+      t.solar ? `<div class="sub">Sol ${kr(t.solar.pv_kwh, 1)} kWh · sparat ${kr(t.solar.savings)} kr · solens värde <b>${kr(t.solar.benefit)} kr</b></div>` : ""}</div>`;
+  }).join("");
+}
+
+function fmtX(iso) {
+  const d = new Date(iso);
+  if (period === "day") return d.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+  if (period === "week") return d.toLocaleString("sv-SE", { weekday: "short", hour: "2-digit" });
+  return d.toLocaleDateString("sv-SE", { day: "numeric", month: "short" });
+}
+
+function periodLabel(s) {
+  const d = new Date(s.start), e = new Date(new Date(s.end) - 1);
+  if (period === "day") return d.toLocaleDateString("sv-SE", { weekday: "long", day: "numeric", month: "long" });
+  if (period === "week") return `v. ${isoWeek(d)}: ${d.toLocaleDateString("sv-SE", { day: "numeric", month: "short" })} – ${e.toLocaleDateString("sv-SE", { day: "numeric", month: "short" })}`;
+  return d.toLocaleDateString("sv-SE", { month: "long", year: "numeric" });
+}
+function isoWeek(d) {
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+  return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7);
+}
+
+function baseOpts(unit, decimals) {
+  const grid = css("--line"), tx = css("--text-2");
+  return {
+    responsive: true, maintainAspectRatio: false, animation: false,
+    interaction: { mode: "index", intersect: false },
+    plugins: { legend: { display: false },
+      tooltip: { callbacks: { label: (c) => ` ${c.dataset.label}: ${c.parsed.y == null ? "–" : kr(c.parsed.y, decimals)} ${unit}` } } },
+    scales: {
+      x: { grid: { display: false }, ticks: { color: tx, maxRotation: 0, autoSkip: true, maxTicksLimit: innerWidth < 600 ? 5 : (period === "month" ? 10 : 8) } },
+      y: { beginAtZero: true, grid: { color: grid }, border: { display: false }, ticks: { color: tx, maxTicksLimit: 5, callback: (v) => kr(v, Number.isInteger(v) ? 0 : 1) } },
+    },
+  };
+}
+
+function bars(label, data, color, sign) {
+  // Intäkt/sålt uppåt, kostnad/köpt nedåt från nollinjen – en stapel per tidpunkt.
+  return { type: "bar", label, data: data.map((v) => v == null ? null : sign * v), backgroundColor: color,
+           borderRadius: 4, borderSkipped: "start", stack: "s", categoryPercentage: 0.9, barPercentage: 0.9 };
+}
+function mirrorOpts(unit, decimals) {
+  const o = baseOpts(unit, decimals);
+  o.scales.x.stacked = true; o.scales.y.stacked = true; o.scales.y.beginAtZero = true;
+  o.scales.y.ticks.callback = (v) => kr(Math.abs(v), Math.abs(v) < 1 && v !== 0 ? 1 : 0);
+  o.scales.y.grid.color = (c) => c.tick.value === 0 ? css("--text-2") : css("--line");
+  o.plugins.tooltip.callbacks.label = (c) => ` ${c.dataset.label}: ${c.parsed.y == null ? "–" : kr(Math.abs(c.parsed.y), decimals)} ${unit}`;
+  return o;
+}
+
+function draw(id, config) {
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart($(id), config);
+}
+
+async function loadSeries() {
+  const s = await getJSON(`api/series?period=${period}&offset=${offset}`);
+  $("periodLabel").textContent = periodLabel(s);
+  $("next").disabled = offset === 0;
+  const t = s.totals;
+  $("periodTotals").innerHTML = `Netto ${signed(t.net)} kr · kostnad ${kr(t.cost)} · intäkt ${kr(t.revenue)}`;
+  const P = s.points, labels = P.map((p) => fmtX(p.t));
+  const C = css("--cost"), R = css("--rev"), B = css("--price");
+
+  const hasSolar = P.some((p) => p.pv_kwh != null), S = css("--sun");
+  document.querySelectorAll(".solar-only").forEach((el) => el.hidden = !hasSolar);
+  const money = [bars("Intäkt", P.map((p) => p.revenue), R, 1)];
+  if (hasSolar) money.push(bars("Besparing sol", P.map((p) => p.savings), S, 1));
+  money.push(bars("Kostnad", P.map((p) => p.cost), C, -1));
+  draw("cMoney", { data: { labels, datasets: money }, options: mirrorOpts("kr", 2) });
+  if (hasSolar) {
+    const so = baseOpts("kWh", 2);
+    so.scales.x.stacked = false;
+    draw("cSolar", { data: { labels, datasets: [
+      { type: "bar", label: "Producerat", order: 2, data: P.map((p) => p.pv_kwh), backgroundColor: S, borderRadius: 4, borderSkipped: "start", grouped: false, categoryPercentage: 0.9, barPercentage: 0.9 },
+      { type: "bar", label: "Varav sålt", order: 1, data: P.map((p) => p.export_kwh), backgroundColor: R, borderRadius: 4, borderSkipped: "start", grouped: false, categoryPercentage: 0.9, barPercentage: 0.5 },
+    ] }, options: so });
+  }
+  draw("cEnergy", { data: { labels, datasets: [bars("Sålt", P.map((p) => p.export_kwh), R, 1), bars("Köpt", P.map((p) => p.import_kwh), C, -1)] }, options: mirrorOpts("kWh", 2) });
+
+  const priceOpts = baseOpts("öre/kWh", 1); priceOpts.scales.y.beginAtZero = false;
+  draw("cPrice", { type: "line", data: { labels, datasets: [{
+    label: "Pris", data: P.map((p) => p.price == null ? null : p.price * 100), borderColor: B, borderWidth: 2,
+    pointRadius: 0, pointHoverRadius: 5, stepped: period === "day" ? "before" : false, spanGaps: true,
+    segment: { borderDash: (c) => P[c.p1DataIndex]?.future ? [5, 4] : undefined } }] }, options: priceOpts });
+  $("futNote").textContent = P.some((p) => p.future && p.price != null) ? " · streckat = kommande priser" : "";
+
+  const isDay = period === "day";
+  $("powerLegend").textContent = isDay ? "Medeleffekt köp per kvart (kW)" : "Högsta kvartseffekt köp (kW)";
+  draw("cPower", { type: "line", data: { labels, datasets: [{
+    label: isDay ? "Medeleffekt" : "Toppeffekt", data: P.map((p) => isDay ? p.avg_kw : (p.max_kw ?? p.avg_kw)),
+    borderColor: B, backgroundColor: "transparent", borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, spanGaps: false }] },
+    options: baseOpts("kW", 2) });
+
+  $("table").innerHTML = `<table><thead><tr><th>Tid</th><th>Köpt kWh</th><th>Sålt kWh</th><th>Kostnad kr</th><th>Intäkt kr</th><th>Pris öre</th><th>kW</th><th>Sol kWh</th><th>Besparing kr</th></tr></thead><tbody>${
+    P.filter((p) => p.import_kwh != null).map((p) => `<tr><td>${new Date(p.t).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: period === "month" ? undefined : "short" })}</td><td>${kr(p.import_kwh, 3)}</td><td>${kr(p.export_kwh, 3)}</td><td>${kr(p.cost)}</td><td>${kr(p.revenue)}</td><td>${p.price == null ? "–" : kr(p.price * 100, 1)}</td><td>${kr(p.avg_kw, 2)}</td><td>${kr(p.pv_kwh, 3)}</td><td>${kr(p.savings)}</td></tr>`).join("")}</tbody></table>`;
+}
+
+document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => {
+  period = b.dataset.p; offset = 0;
+  document.querySelectorAll(".seg button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  loadSeries().catch(showErr);
+}));
+$("prev").onclick = () => { offset++; loadSeries().catch(showErr); };
+$("next").onclick = () => { if (offset > 0) { offset--; loadSeries().catch(showErr); } };
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => loadSeries().catch(showErr));
+
+function showErr(e) { $("err").hidden = false; $("err").textContent = "Kunde inte hämta data: " + e.message; }
+function tick() { loadNow().catch(showErr); loadSummary().catch(showErr); }
+tick(); loadSeries().catch(showErr);
+setInterval(tick, 30000);
+setInterval(() => { if (offset === 0) loadSeries().catch(showErr); }, 60000);
+</script>
+</body>
+</html>
