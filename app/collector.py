@@ -16,6 +16,25 @@ def floor_q(dt: datetime) -> datetime:
     return dt.replace(minute=dt.minute - dt.minute % 15, second=0, microsecond=0)
 
 
+def store_meter(cons: list[dict], prod: list[dict]) -> int:
+    """Sparar Tibbers timnoder. Saknade fält blir None och skriver inte över befintliga värden (COALESCE i db)."""
+    rows: dict[str, dict] = {}
+    blank = {"import_kwh": None, "cost": None, "unit_price": None,
+             "export_kwh": None, "revenue": None, "export_price": None}
+    for n in cons:
+        ts = db.iso(db.parse(n["from"]))
+        rows.setdefault(ts, {"ts": ts, **blank}).update(
+            import_kwh=n["consumption"], unit_price=n.get("unitPrice"),
+            cost=(n.get("cost") or 0) + n["consumption"] * config.GRID_FEE_PER_KWH)
+    for n in prod:
+        ts = db.iso(db.parse(n["from"]))
+        rows.setdefault(ts, {"ts": ts, **blank}).update(
+            export_kwh=n["production"], export_price=n.get("unitPrice"),
+            revenue=(n.get("profit") or 0) + n["production"] * config.EXPORT_EXTRA_PER_KWH)
+    db.upsert_meter(list(rows.values()))
+    return len(rows)
+
+
 class LiveState:
     """Summerar realtidsmätningar till kvartar. Tibbers ackumulerade värden nollställs vid midnatt."""
 
@@ -181,6 +200,7 @@ class Collector:
             hours = config.BACKFILL_HOURS
         await self.poll(hours)
         db.kv_set(f"backfilled:{self.client.home_id}", db.iso(datetime.now(timezone.utc)))
+        self._tasks.append(asyncio.create_task(self._history()))
         if self.client.has_pulse:
             self._tasks.append(asyncio.create_task(self.client.live(self.live.on_measurement)))
         await self._quarter_loop(poll=True)
@@ -191,25 +211,32 @@ class Collector:
             db.upsert_prices([{"ts": db.iso(db.parse(p["startsAt"])), "total": p["total"], "energy": p["energy"],
                                "tax": p["tax"], "level": p.get("level"), "currency": p.get("currency")} for p in prices])
             cons, prod = await self.client.meter(meter_hours)
-            rows: dict[str, dict] = {}
-            blank = {"import_kwh": None, "cost": None, "unit_price": None,
-                     "export_kwh": None, "revenue": None, "export_price": None}
-            for n in cons:
-                ts = db.iso(db.parse(n["from"]))
-                rows.setdefault(ts, {"ts": ts, **blank}).update(
-                    import_kwh=n["consumption"], unit_price=n.get("unitPrice"),
-                    cost=(n.get("cost") or 0) + n["consumption"] * config.GRID_FEE_PER_KWH)
-            for n in prod:
-                ts = db.iso(db.parse(n["from"]))
-                rows.setdefault(ts, {"ts": ts, **blank}).update(
-                    export_kwh=n["production"], export_price=n.get("unitPrice"),
-                    revenue=(n.get("profit") or 0) + n["production"] * config.EXPORT_EXTRA_PER_KWH)
-            db.upsert_meter(list(rows.values()))
+            n = store_meter(cons, prod)
             self.status.update(last_poll=db.iso(datetime.now(timezone.utc)), last_error=None)
-            log.info("Avläsning klar: %d priser, %d mättimmar", len(prices), len(rows))
+            log.info("Avläsning klar: %d priser, %d mättimmar", len(prices), n)
         except Exception as e:  # noqa: BLE001
             self.status["last_error"] = str(e)
             log.error("Avläsning misslyckades: %s", e)
+
+    async def _history(self) -> None:
+        """Hämtar hela Tibber-historiken bakåt en gång per hem. Körs i bakgrunden och görs om tills den lyckas."""
+        key = f"history:{self.client.home_id}"
+        delay = 60
+        while db.kv_get(key) is None:
+            try:
+                total = 0
+                for kind in ("consumption", "production"):
+                    async for nodes in self.client.history(kind):
+                        total += store_meter(nodes, []) if kind == "consumption" else store_meter([], nodes)
+                        log.info("Historik %s: %d timmar sparade, äldst %s", kind, total, nodes[0]["from"][:10])
+                db.kv_set(key, db.iso(datetime.now(timezone.utc)))
+                log.info("Historik klar: %d timmar", total)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                log.error("Historikhämtning misslyckades: %s (nytt försök om %ss)", e, delay)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 3600)
 
     async def _quarter_loop(self, poll: bool) -> None:
         while True:

@@ -29,7 +29,7 @@ När det finns officiella mätvärden för en timme går de före Pulse-värdena
    ```
 4. Öppna `http://<din-server>:8080`
 
-Första starten hämtar 31 dagar mätarhistorik, så månadsvyn fylls direkt.
+Första starten hämtar 31 dagar mätarhistorik, så månadsvyn fylls direkt. Sedan hämtas hela timhistoriken från Tibber bakåt i bakgrunden, en gång per hem. Den äldre historiken är per timme. Kvartsdata finns bara från när Pulse är ansluten.
 Utan token startar appen i **demo-läge** med påhittad data.
 
 Loggar visas med `docker compose logs -f`. Databasen ligger i Docker-volymen `elkollen-data`, i filen `/data/energi.db`.

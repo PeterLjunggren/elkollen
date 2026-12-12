@@ -31,6 +31,12 @@ query($id: ID!, $n: Int!) { viewer { home(id: $id) {
   production(resolution: HOURLY, last: $n)  { nodes { from production profit unitPrice } } } } }
 """
 
+HISTORY_QUERY = """
+query($id: ID!, $before: String) { viewer { home(id: $id) {
+  %s(resolution: HOURLY, last: 744, before: $before) {
+    pageInfo { startCursor hasPreviousPage } nodes { from %s %s unitPrice } } } } }
+"""
+
 LIVE_SUBSCRIPTION = """
 subscription($id: ID!) { liveMeasurement(homeId: $id) {
   timestamp power powerProduction
@@ -89,6 +95,23 @@ class TibberClient:
         cons = [n for n in (h["consumption"] or {}).get("nodes", []) if n and n.get("consumption") is not None]
         prod = [n for n in (h["production"] or {}).get("nodes", []) if n and n.get("production") is not None]
         return cons, prod
+
+    async def history(self, kind: str):
+        """Bläddrar bakåt i timhistoriken (kind = consumption|production), 744 timmar per sida, tills den tar slut."""
+        value, money = ("consumption", "cost") if kind == "consumption" else ("production", "profit")
+        before = None
+        while True:
+            data = await self.gql(HISTORY_QUERY % (kind, value, money), {"id": self.home_id, "before": before})
+            conn = data["viewer"]["home"][kind] or {}
+            nodes = [n for n in conn.get("nodes") or [] if n and n.get(value) is not None]
+            if nodes:
+                yield nodes
+            page = conn.get("pageInfo") or {}
+            # en hel sida utan värden = före avtalsstart, så sluta även om Tibber säger att det finns fler
+            if not nodes or not page.get("hasPreviousPage") or not page.get("startCursor"):
+                return
+            before = page["startCursor"]
+            await asyncio.sleep(1)  # snällt mot Tibbers rate limit
 
     async def live(self, on_measurement) -> None:
         """Håller realtidsströmmen öppen och återansluter med backoff. Kör tills den avbryts."""
