@@ -6,6 +6,7 @@ from . import config, db
 from .collector import Q, floor_q
 
 H = timedelta(hours=1)
+MIN_SAMPLES = 20  # Pulse ger normalt 90+ mätvärden per kvart; färre betyder att strömmen var nere en stor del
 
 
 def _hour(dt: datetime) -> datetime:
@@ -50,12 +51,14 @@ def quarter_records(start: datetime, end: datetime, partial: list[dict], solar_p
                          "cost": (l or {}).get("cost") or 0.0, "rev": (l or {}).get("revenue") or 0.0,
                          "maxp": (l or {}).get("max_power_kw"), "price": price, "live": l is not None})
         if m:  # stäm av mot officiella mätvärden
+            # Pulse-fördelningen gäller bara om hela timmen täcks; annars jämnt, så att timmen inte klumpas i en kvart
+            covered = all(l is not None and (l.get("samples") or 0) >= MIN_SAMPLES for l in lv)
             for key, mkey in (("imp", "import_kwh"), ("exp", "export_kwh"), ("cost", "cost"), ("rev", "revenue")):
                 if m.get(mkey) is None:
                     continue
                 tot = sum(r[key] for r in recs)
                 for r in recs:
-                    r[key] = r[key] * m[mkey] / tot if tot > 1e-9 else m[mkey] / 4
+                    r[key] = r[key] * m[mkey] / tot if covered and tot > 1e-9 else m[mkey] / 4
         for r in recs:  # egen solel: det som täckte husets behov utan att köpas från nätet
             so = solar.get(db.iso(r["ts"]))
             r["pv"] = so["pv_kwh"] if so else None

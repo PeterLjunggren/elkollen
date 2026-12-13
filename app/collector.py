@@ -9,6 +9,7 @@ from .tibber import TibberClient
 log = logging.getLogger("collector")
 
 Q = timedelta(minutes=15)
+MAX_GAP = timedelta(minutes=2)  # Pulse skickar normalt med några sekunders mellanrum
 
 
 def floor_q(dt: datetime) -> datetime:
@@ -44,10 +45,15 @@ class LiveState:
     def __init__(self):
         self.latest: dict | None = None
         self.last: dict[str, float | None] = {k: None for k in self.FIELDS}
+        self.last_ts: datetime | None = None
         self.acc: dict[datetime, dict] = {}
 
     def on_measurement(self, m: dict) -> None:
         ts = db.parse(m["timestamp"])
+        if self.last_ts is not None and ts - self.last_ts > MAX_GAP:
+            # Efter en lucka (t.ex. datorn sov) vet vi inte när energin gick åt; timvärdet från Tibber täcker den
+            self.last = {k: None for k in self.FIELDS}
+        self.last_ts = ts
         q = floor_q(ts)
         a = self.acc.setdefault(q, {"imp": 0.0, "exp": 0.0, "cost": 0.0, "rev": 0.0,
                                     "has_cost": False, "has_rev": False, "maxp": 0.0, "n": 0})
