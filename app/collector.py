@@ -248,7 +248,10 @@ class Collector:
         while True:
             now = datetime.now(timezone.utc)
             nxt = floor_q(now) + Q + timedelta(seconds=20)  # lite efter kvartsskiftet
-            await asyncio.sleep((nxt - now).total_seconds())
+            # Korta steg mot väggklockan: asyncio.sleep räknar inte tid när datorn sover, så en lång
+            # sömn skulle skjuta upp avläsningen i timmar efter att Macen vaknat
+            while (left := (nxt - datetime.now(timezone.utc)).total_seconds()) > 0:
+                await asyncio.sleep(min(left, 30))
             self.solar.flush(datetime.now(timezone.utc))
             n = self.live.flush(datetime.now(timezone.utc))
             if n:

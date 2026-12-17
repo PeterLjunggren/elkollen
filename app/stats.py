@@ -70,7 +70,8 @@ def quarter_records(start: datetime, end: datetime, partial: list[dict], solar_p
             else:
                 r["self"] = max(so["pv_kwh"] - r["exp"], 0.0)
             r["save"] = r["self"] * ((r["price"] or 0) + config.GRID_FEE_PER_KWH) if r["self"] is not None else 0.0
-        out.extend(r for r in recs if r["ts"] < end and (r["live"] or m or r["ts"] <= now))
+        # utan Pulse- och mätardata är kvarten okänd, inte noll: lämna en lucka i stället för att visa 0 kW
+        out.extend(r for r in recs if r["ts"] < end and (r["live"] or m))
         h += H
     return out
 

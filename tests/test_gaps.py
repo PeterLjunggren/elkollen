@@ -36,7 +36,13 @@ def test_partly_covered_hour_is_spread_evenly():
     assert [round(r["imp"], 6) for r in recs] == [1.0, 1.0, 1.0, 1.0]
 
 
+def test_hour_without_data_is_a_gap_not_zero():
+    t = T0 + timedelta(hours=5)  # varken Pulse eller mätarvärde (t.ex. datorn sov och Tibber har inte levererat än)
+    assert stats.quarter_records(t, t + timedelta(hours=1), []) == []
+
+
 if __name__ == "__main__":
     test_gap_is_not_lumped_into_one_quarter()
     test_partly_covered_hour_is_spread_evenly()
+    test_hour_without_data_is_a_gap_not_zero()
     print("ok")
